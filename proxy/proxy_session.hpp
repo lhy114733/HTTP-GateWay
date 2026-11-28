@@ -1,5 +1,6 @@
 #pragma once
 
+#include "metrics.hpp"
 #include "../core/http/http_client.hpp"
 #include "../core/http/http_message.hpp"
 #include "../core/http/http_response_writer.hpp"
@@ -28,15 +29,21 @@ public:
     using DoneCallback = std::function<void()>;
     using WriterMode = http::HttpResponseWriter::BodyMode;
 
+    static constexpr size_t kOutputLow = 256 * 1024;
+    static constexpr size_t kOutputHigh = 512 * 1024;
+    static constexpr size_t kOutputLimit = 1024 * 1024;
+
     // ProxySession需要一个给下游发数据的东西，就是HttpResponseWriter
     ProxySession(std::unique_ptr<HttpClient> upstream,
                  std::shared_ptr<http::HttpResponseWriter> downstream,
                  http::HttpRequest request,
-                 const std::shared_ptr<Connection> &downstream_connection = {})
+                 const std::shared_ptr<Connection> &downstream_connection = {},
+                 GatewayMetrics *metrics = nullptr)
         : _request(std::move(request)),
           _upstream(std::move(upstream)),
           _downstream(std::move(downstream)),
-          _downstream_connection(downstream_connection)
+          _downstream_connection(downstream_connection),
+          _metrics(metrics)
     {
     }
 
@@ -77,10 +84,26 @@ public:
 
         if (auto conn = _downstream_connection.lock())
         {
-            conn->SetOutputWatermarks(kOutputLow, kOutputHigh, kOutputLimit, [weak](bool paused) {
-                if (auto self = weak.lock(); self && !self->_done)
-                    self->_upstream->SetReadPaused(paused);
-            });
+            conn->SetOutputWatermarks(
+                kOutputLow, kOutputHigh, kOutputLimit,
+                [weak](bool paused) {
+                    if (auto self = weak.lock(); self && !self->_done)
+                    {
+                        self->_upstream->SetReadPaused(paused);
+                        if (self->_metrics)
+                        {
+                            if (auto downstream = self->_downstream_connection.lock())
+                                self->_metrics->Backpressure(paused, downstream->Id(), downstream->PendingOutputBytes());
+                        }
+                    }
+                },
+                [weak]() {
+                    if (auto self = weak.lock(); self && self->_metrics)
+                    {
+                        if (auto downstream = self->_downstream_connection.lock())
+                            self->_metrics->OutputLimit(downstream->Id(), downstream->PendingOutputBytes());
+                    }
+                });
         }
 
         if (!_upstream->Send(_request))
@@ -97,6 +120,12 @@ public:
         if (_done) return;
         _done = true;
 
+        if (_metrics)
+        {
+            const auto downstream = _downstream_connection.lock();
+            if (downstream && !downstream->OutputAborted())
+                _metrics->DownstreamCancelled(downstream->Id());
+        }
         if (_upstream) _upstream->Cancel();
         _downstream.reset();
 
@@ -151,6 +180,7 @@ private:
         _headers_sent = true;
         _downstream->WriteHeader(response.status, response.reason, headers,
                                  _mode, _content_length);
+        ObservePendingOutput();
     }
 
     void OnUpstreamBody(const char *data, size_t len)
@@ -165,6 +195,7 @@ private:
         {
             _downstream->WriteBody(data, len);
         }
+        ObservePendingOutput();
     }
 
     void OnUpstreamComplete(const http::HttpResponse &response)
@@ -175,12 +206,23 @@ private:
         if (_done) return;
 
         FinishDownstream();
+        if (_metrics)
+        {
+            const auto downstream = _downstream_connection.lock();
+            if (!downstream || !downstream->OutputAborted())
+                _metrics->proxy_completed.fetch_add(1, std::memory_order_relaxed);
+        }
         FinishProxy();
     }
 
     void OnUpstreamError(const std::string &message)
     {
         if (_done) return;
+        if (_metrics)
+        {
+            const auto downstream = _downstream_connection.lock();
+            _metrics->UpstreamError(downstream ? downstream->Id() : 0, _headers_sent, message);
+        }
 
         if (!_headers_sent && _downstream)
         {
@@ -210,6 +252,16 @@ private:
     {
         if (auto conn = _downstream_connection.lock(); conn && conn->OutputAborted()) return;
         if (_downstream) _downstream->Finish();
+        ObservePendingOutput();
+    }
+
+    void ObservePendingOutput()
+    {
+        if (_metrics)
+        {
+            if (auto conn = _downstream_connection.lock())
+                _metrics->ObservePending(conn->PendingOutputBytes());
+        }
     }
 
     void FinishProxy()
@@ -261,14 +313,11 @@ private:
         return true;
     }
 
-    static constexpr size_t kOutputLow = 256 * 1024;
-    static constexpr size_t kOutputHigh = 512 * 1024;
-    static constexpr size_t kOutputLimit = 1024 * 1024;
-
     http::HttpRequest _request;
     std::unique_ptr<HttpClient> _upstream;
     std::shared_ptr<http::HttpResponseWriter> _downstream;
     std::weak_ptr<Connection> _downstream_connection;
+    GatewayMetrics *_metrics;
 
     WriterMode _mode = WriterMode::kNone;
     size_t _content_length = 0;
