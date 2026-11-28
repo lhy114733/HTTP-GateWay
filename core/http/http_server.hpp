@@ -41,6 +41,7 @@ public:
     void Start() { _server.Start(); }
 
 private:
+    // 没成功接收一个，就造一个session(设置handle)，并放入_sessions
     void HandleConnected(const std::shared_ptr<Connection> &conn)
     {
         auto session = std::make_shared<HttpServerSession>(conn, _handler, _async_handler);

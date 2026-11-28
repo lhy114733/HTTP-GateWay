@@ -67,7 +67,7 @@ public:
         }
     }
 
-    void OnData(Buffer *in)
+    void OnData(Buffer *in) // 这个buffer是下游的_in_buffer，如果处理太慢(上游太慢)就会内存不够，没做背压
     {
         if (in == nullptr) return;
 
@@ -96,6 +96,7 @@ public:
                 return;
             }
 
+            // 根据请求决定是否是长连接
             // 到这里说明至少解析出来了一个报文
             const bool keep_alive = _parser.Request().keep_alive;
 
@@ -112,6 +113,7 @@ public:
                 _awaiting_response = true; // 异步等待标志
                 _keep_alive = keep_alive;
                 _pending_buffer = in;
+                // 取出请求报文就可以Reset，可以继续解析下一个报文，所以支持长连接
                 _parser.Reset();
 
                 std::weak_ptr<HttpServerSession> weak = shared_from_this();
@@ -137,7 +139,7 @@ public:
                 // 第二个参数决定向哪个_conn里写，因为WriteHeader()和WriteBody()就是Send()
             }
             // 发送完了，调用发送结束
-            writer.Finish();
+            writer.Finish(); // 最终对调到OnResponseFinished，非人类代码
 
             // 重置_parser才可以解析下一个报文
             _parser.Reset();

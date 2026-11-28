@@ -63,9 +63,9 @@ private:
     }
 public:
     TcpServer(uint16_t port, int thread_count):
-                             _next_id(0), _port(port), _enable_inactive_release(false), 
-                             _acceptor(&_baseloop, _port, "0.0.0.0"),
-                             _pool(thread_count, &_baseloop),_timeout(0)
+                             _next_id(0), _enable_inactive_release(false), _timeout(0),
+                             _port(port), _acceptor(&_baseloop, _port, "0.0.0.0"),
+                             _pool(thread_count, &_baseloop)
     {
         _acceptor.SetAcceptCallback(std::bind(&TcpServer::HandleNewConnection,this,std::placeholders::_1)); // 就是设置Acceptor的读回调函数
         _acceptor.StartAccept(); //启动Acceptor读监听，在baseloop事件循环Start()开启后就可以获得新连接

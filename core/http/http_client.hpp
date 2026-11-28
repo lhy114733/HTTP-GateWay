@@ -156,6 +156,7 @@ private:
 
         _state = State::kSending;
 
+        // 不支持长连接，永远是短链接false
         const std::string wire = http::HttpRequestWriter::Build(_request, _host_header, false);
 
         if (!_client.Send(wire.data(), wire.size()))

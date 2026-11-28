@@ -30,6 +30,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
@@ -157,20 +158,36 @@ int main(int argc, char *argv[])
     const std::string connect_ip = connect_addresses.front();
 
     // 代理管理和服务器
-    proxy::ProxyManager manager;
+    const char *trace_setting = std::getenv("GATEWAY_TRACE_BACKPRESSURE");
+    proxy::GatewayMetrics metrics(trace_setting && std::string_view(trace_setting) == "1");
+    proxy::ProxyManager manager(&metrics);
+
+    std::ofstream metrics_file;
+    if (const char *path = std::getenv("GATEWAY_METRICS_FILE"); path && *path)
+    {
+        metrics_file.open(path);
+        if (!metrics_file)
+        {
+            std::fprintf(stderr, "Cannot open gateway metrics file: %s\n", path);
+            return 1;
+        }
+    }
+
     HttpServer proxy(proxy_port, worker_threads);
 
     proxy.SetAsyncHandler(
-        [&manager, &authenticator, gateway_config,
+        [&manager, &metrics, &authenticator, gateway_config,
          upstream_host, upstream_port, connect_ip, connect_port](
             const http::HttpRequest &request,
             std::shared_ptr<http::HttpResponseWriter> writer,
             const std::shared_ptr<Connection> & conn) -> std::function<void()> 
             {
                 // 对于收到的报文先身份识别
+                metrics.requests.fetch_add(1, std::memory_order_relaxed);
                 const gateway::AuthResult auth = authenticator.Authenticate(request);
                 if (!auth.ok)
                 {
+                    metrics.auth_rejected.fetch_add(1, std::memory_order_relaxed);
                     SendAuthError(writer, conn);
                     return {};
                 }
@@ -204,6 +221,20 @@ int main(int argc, char *argv[])
     std::printf("HTTP proxy listening on 0.0.0.0:%u -> %s:%u (connect %s:%u, worker threads: %d)\n",
                 proxy_port, upstream_host.c_str(), upstream_port,
                 connect_ip.c_str(), connect_port, worker_threads);
+
+    std::printf("ts_ms=%lld level=INFO event=gateway_start worker_threads=%d "
+                "low_bytes=%zu high_bytes=%zu limit_bytes=%zu metrics_enabled=%d\n",
+                proxy::GatewayMetrics::TimestampMs(), worker_threads,
+                proxy::ProxySession::kOutputLow, proxy::ProxySession::kOutputHigh,
+                proxy::ProxySession::kOutputLimit, static_cast<int>(metrics_file.is_open()));
+
+    std::unique_ptr<proxy::MetricsSampler> sampler;
+    if (metrics_file.is_open())
+    {
+        sampler = std::make_unique<proxy::MetricsSampler>(metrics_file, metrics, [&manager] {
+            return manager.size();
+        });
+    }
 
     proxy.Start();
     return 0;

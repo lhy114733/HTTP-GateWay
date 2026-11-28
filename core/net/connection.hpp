@@ -27,6 +27,7 @@ private:
     size_t _output_high = 0;
     size_t _output_limit = 0;
     std::function<void(bool)> _output_pressure_callback;
+    std::function<void()> _output_limit_callback;
 
     int _sockfd; 
     Socket _socket;
@@ -151,6 +152,7 @@ private:
         {
             _output_aborted = true;
             Release();
+            if (_output_limit_callback) _output_limit_callback();
             return;
         }
 
@@ -174,8 +176,9 @@ private:
 
 public:
     Connection(uint64_t conn_id, int sockfd, Eventloop* loop, bool enable_inactive_release = true):
-                                _conn_id(conn_id), _loop(loop), _sockfd(sockfd), _socket(sockfd), _status(CONNECTING), 
-                                _channel(_sockfd, loop),_enable_inactive_release(enable_inactive_release)
+                                _conn_id(conn_id), _status(CONNECTING),
+                                _enable_inactive_release(enable_inactive_release),
+                                _sockfd(sockfd), _socket(sockfd), _loop(loop), _channel(_sockfd, loop)
     {
         // 设置channel的事件触发回调函数
         _channel.SetCloseCallback(std::bind(&Connection::HandleClose, this));
@@ -189,7 +192,9 @@ public:
 
     // 设置水位，以及背压状态回调函数
     // 在所属 loop 上设置，回调可能立即报告当前连接仍有积压。
-    void SetOutputWatermarks(size_t low, size_t high, size_t limit, std::function<void(bool)> callback)
+    void SetOutputWatermarks(size_t low, size_t high, size_t limit,
+                             std::function<void(bool)> callback,
+                             std::function<void()> on_limit = {})
     {
         assert(_loop->IsInLoopThread());
         assert(low < high && high < limit);
@@ -197,6 +202,7 @@ public:
         _output_high = high;
         _output_limit = limit;
         _output_pressure_callback = std::move(callback);
+        _output_limit_callback = std::move(on_limit);
 
         const auto pending = _out_buffer.AbleReadSpace();
         // 根据_out_buffer的可读空间，改变背压状态
@@ -205,6 +211,12 @@ public:
     }
 
     bool OutputAborted() const { return _output_aborted; }
+
+    uint64_t PendingOutputBytes()
+    {
+        assert(_loop->IsInLoopThread());
+        return _out_buffer.AbleReadSpace();
+    }
 
     // 启动或关闭paused
     void SetReadPaused(bool paused)

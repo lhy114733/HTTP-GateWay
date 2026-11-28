@@ -15,16 +15,12 @@ namespace http
 class HttpRequestWriter
 {
 public:
-    // 把报文序列化
-    // 这些Header不怕被重复添加吗？？
     // host 是 Host header，例如 "api.deepseek.com" 或 "127.0.0.1:8080"。
     // 为空时尝试用 request.headers 里的 Host。
     static std::string Build(const HttpRequest &request, std::string_view host, bool keep_alive = false)
     {
-        const std::string_view method =
-            request.method.empty() ? std::string_view("GET") : std::string_view(request.method);
-        const std::string_view target =
-            request.target.empty() ? std::string_view("/") : std::string_view(request.target);
+        const std::string_view method = request.method.empty() ? std::string_view("GET") : std::string_view(request.method);
+        const std::string_view target = request.target.empty() ? std::string_view("/") : std::string_view(request.target);
 
         std::string host_value(host);
         if (host_value.empty())

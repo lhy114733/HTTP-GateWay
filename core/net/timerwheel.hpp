@@ -21,7 +21,7 @@ private:
     TaskCallBack _timertask;
     ReleaseCallBack _release; //这个什么时候设置了？？？TimerWheel连个接口都没留
 public:
-    TimerTask(uint64_t id,uint32_t timeout,TaskCallBack timertask):_id(id),_timeout(timeout),_timertask(timertask),_canceled(false) {}
+    TimerTask(uint64_t id,uint32_t timeout,TaskCallBack timertask):_id(id),_timeout(timeout),_canceled(false),_timertask(timertask) {}
     uint64_t Id() { return _id; }
     uint32_t Timeoout() { return _timeout; }
     void SetRelease(const ReleaseCallBack &cb) { _release = cb; }
@@ -77,7 +77,7 @@ public:
                 ERR_LOG("READ TIMEFD FAILED!");
                 abort();
             }
-            for(int i=0; i < times; i++)
+            for (uint64_t i = 0; i < times; ++i)
             {
                 TickStep();
             }

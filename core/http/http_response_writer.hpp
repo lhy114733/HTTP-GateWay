@@ -53,10 +53,7 @@ public:
     }
 
     // 响应真正结束时调用；只调用一次，异步代理用它通知上层恢复。
-    void SetFinishCallback(FinishCallback callback)
-    {
-        _finish_callback = std::move(callback);
-    }
+    void SetFinishCallback(FinishCallback callback) { _finish_callback = std::move(callback); }
 
     // 只允许调用一次；重复调用会被忽略。
     // kFixed 时必须给出 content_length，writer 会自动写 Content-Length。

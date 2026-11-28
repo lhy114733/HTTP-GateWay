@@ -23,7 +23,7 @@ private:
 
     Eventloop* _loop; //挂载的loop，要在内核中修改和删除监听事件都要通过它
 public:
-    Channel(int fd,Eventloop* loop) : _loop(loop),_fd(fd), _events(0), _revents(0) {}
+    Channel(int fd,Eventloop* loop) : _fd(fd), _events(0), _revents(0), _loop(loop) {}
     int Fd() { return _fd; }
     // 给上层poller用来设置的函数
     uint32_t Event() { return _events; }
